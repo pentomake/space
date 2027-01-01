@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    name: Tests
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEXTEST_PROFILE: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: core
+      - name: Core tests
+        run: scripts/ci/test-core.sh
+
+  linux:
+    name: Linux
+    needs: [tests]
+    environment: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: System deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig1-dev libfreetype-dev libasound2-dev \
+            libvulkan-dev pkg-config cmake libwebkit2gtk-4.1-dev libjson-glib-dev
+      - name: Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+      - name: Package
+        run: scripts/package-linux.sh
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux
+          path: target/package/*.tar.gz
+          if-no-files-found: error
+      - name: Upload AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-appimage
+          path: target/package/*.appimage
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    needs: [tests]
+    environment: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+      - name: Package
+        run: scripts/package-macos.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos
+          path: |
+            target/package/*.dmg
+            target/package/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    needs: [tests]
+    environment: release
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Find shader compiler
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/fxc.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw 'Windows SDK fxc.exe is required for GPUI release shaders' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+
+      - name: Prepare build dirs
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release/build/examples,target/release/build/deps | Out-Null
+      - name: Package
+        run: ./scripts/package-windows.ps1 -ReleasesUrl "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: target/package/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [tests, linux, macos, windows]
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Collect assets
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p release
+          cp "dist/space-$ver-windows.exe" release/
+          cp "dist/space-$ver-windows-setup.exe" release/
+          cp "dist/space-$ver-macos.dmg" release/
+          cp "dist/space-$ver-linux.appimage" release/
+          cp dist/*.tar.gz release/
+      - name: Version guard
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          for asset in windows.exe windows-setup.exe macos.dmg linux.appimage linux.tar.gz macos.tar.gz; do
+            test -f "release/space-$ver-$asset" \
+              || { echo "missing release asset for tag v$ver: $asset — check builds and Cargo.toml version"; exit 1; }
+          done
+      - uses: softprops/action-gh-release@ceb6a26d4ab1ac6773a072d0c1d6130913baae18
+        with:
+          files: release/*
+          generate_release_notes: true
+          overwrite_files: true

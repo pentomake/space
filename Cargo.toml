@@ -1,0 +1,140 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/voice",
+    "crates/voice-media",
+    "crates/voice-session",
+    "crates/orb",
+    "crates/veil",
+    "crates/term",
+    "crates/term-link",
+    "crates/theme",
+    "crates/audio",
+    "crates/proto",
+    "crates/preview",
+    "crates/doc",
+    "crates/sync",
+    "crates/harness",
+    "crates/engine",
+    "crates/rpc",
+    "crates/update",
+    "crates/ui",
+    "crates/notify",
+    "crates/syntax",
+    "crates/markdown",
+    "crates/mcp",
+    "crates/text",
+    "crates/visual",
+    "crates/visual-gpu",
+    "crates/zatex",
+    "apps/space",
+]
+
+exclude = ["packages"]
+
+[workspace.package]
+version = "27.1.1"
+edition = "2024"
+license = "GPL-3.0"
+publish = false
+
+[workspace.dependencies]
+space-voice-session = { path = "crates/voice-session" }
+space-orb = { path = "crates/orb" }
+space-veil = { path = "crates/veil" }
+space-term = { path = "crates/term" }
+space-term-link = { path = "crates/term-link" }
+space-voice-media = { path = "crates/voice-media" }
+space-audio = { path = "crates/audio" }
+space-proto = { path = "crates/proto" }
+space-preview = { path = "crates/preview" }
+space-doc = { path = "crates/doc" }
+space-sync = { path = "crates/sync" }
+space-harness = { path = "crates/harness" }
+space-engine = { path = "crates/engine" }
+space-rpc = { path = "crates/rpc" }
+space-update = { path = "crates/update" }
+space-ui = { path = "crates/ui" }
+space-notify = { path = "crates/notify" }
+space-syntax = { path = "crates/syntax" }
+space-markdown = { path = "crates/markdown" }
+space-theme = { path = "crates/theme" }
+space-mcp = { path = "crates/mcp" }
+space-text = { path = "crates/text" }
+zatex = { path = "crates/zatex" }
+space-visual = { path = "crates/visual" }
+space-visual-gpu = { path = "crates/visual-gpu" }
+
+loro = "1.17"
+
+gpui = { path = "packages/zui/crates/gpui" }
+gpui_platform = { path = "packages/zui/crates/gpui_platform", features = [
+    "wayland",
+    "x11",
+    "font-kit",
+    "runtime_shaders",
+] }
+gpui_tokio = { path = "packages/zui/crates/gpui_tokio" }
+gpui-base = { path = "packages/gpui-component/crates/base" }
+
+similar = "2"
+
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+libc = "0.2"
+gethostname = "1"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures = "0.3"
+async-trait = "0.1"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "0.4"
+
+deser-hjson = "2.2"
+plist = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+mimalloc = { version = "0.1", features = ["v2"] }
+anyhow = "1"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+notify = "7"
+portable-pty = "0.8"
+alacritty_terminal = "0.26"
+pulldown-cmark = "0.12"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+fontdb = "0.23"
+ttf-parser = "0.25.1"
+
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "system-proxy"] }
+ignore = "0.4"
+
+fff-search = "=0.11.0"
+
+[profile.release]
+
+lto = "thin"
+strip = "symbols"
+
+[profile.dev]
+
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.space-visual]
+opt-level = 3
+
+[profile.dev.package.space-visual-gpu]
+opt-level = 3

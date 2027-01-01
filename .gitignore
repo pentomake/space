@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+/ignore/
+*.pdb
+.DS_Store
+.env
+.env.local
+.agents
+.claude
+CLAUDE.md
+/AGENTS.md
+/scripts/**/__pycache__/

@@ -1,0 +1,40 @@
+name: Weekly Coverage
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: core
+      - name: Engine tests
+        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p space-engine --tests
+
+  crates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: weekly-crates
+          apt-cache: ui-browser
+          apt-packages: >-
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev
+            libx11-xcb-dev libfontconfig1-dev libfreetype-dev libasound2-dev libvulkan-dev
+            pkg-config cmake
+      - name: Crate tests
+        run: >-
+          cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
+          -p space-term -p space-syntax -p space-theme -p space-veil -p space-visual
+          -p space-visual-gpu -p zatex -p space-notify --lib --tests

@@ -1,0 +1,163 @@
+name: macOS Tests
+
+on:
+  workflow_call:
+    inputs:
+      pass-key:
+        description: Cache key prefix under which each job records its pass (ci.yml); empty records nothing.
+        type: string
+        default: ''
+      native:
+        type: boolean
+        default: true
+      frame-source:
+        type: boolean
+        default: true
+      fixtures:
+        description: Also run the WebKit browser and preview fixtures (pull requests that touch them; always otherwise).
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+
+  NEXTEST_PROFILE: ${{ github.event_name == 'schedule' && 'default' || 'ci' }}
+
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+
+  macos-native:
+    if: inputs.native
+    runs-on: macos-latest
+
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Install nextest
+        run: |
+
+          version=0.9.146
+          sha256=39785160b3c2f6ed9a765049cf4fa79f3b39aa02eb7598a5a0e2a1a0b9ffb9a8
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 -o "$RUNNER_TEMP/nextest.tar.gz" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$version/cargo-nextest-$version-universal-apple-darwin.tar.gz"
+          echo "$sha256  $RUNNER_TEMP/nextest.tar.gz" | shasum -a 256 -c -
+
+          bin="$RUNNER_TEMP/nextest-bin"
+          mkdir -p "$bin"
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$bin" cargo-nextest
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build tests and app
+        run: |
+          cargo nextest run --config-file scripts/ci/nextest.toml --no-run --locked \
+            -p space-update -p space-preview -p space-ui -p space-text -p space \
+            --features space-ui/browser-fixture --lib --bins --tests
+      - name: Build fixtures
+        if: inputs.fixtures
+        run: |
+          cargo build --locked -p space-update -p space-preview -p space-ui \
+            --features space-ui/browser-fixture --example browser-fixture --example preview-fixture
+      - name: Native regressions
+        run: |
+
+          cargo nextest run --config-file scripts/ci/nextest.toml --no-fail-fast --locked \
+            -p space-update -p space-preview -p space-ui -p space-text -p space \
+            --features space-ui/browser-fixture --lib --bins --tests \
+            -E 'package(space-update) | package(space-preview) | binary_id(space-text::coretext) | (binary_id(space-ui) & (test(native_diff_font_geometry) | test(/notify::tests::/) | test(/^attachments::tests::/) | test(/composer::attachment_chip_tests::/) | test(/shell::chat_dropzone_tests::/) | test(=queue::tests::queue_rows_label_attachment_chips_and_file_only_sends) | test(=transcript::tests::user_bubbles_project_attachment_chips_in_place_of_the_strip) | test(=transcript::tests::sent_chips_show_upload_progress_until_their_bytes_land)))'
+      - name: Browser regression
+        if: inputs.fixtures
+        timeout-minutes: 7
+        env:
+          RUST_BACKTRACE: 1
+          FIXTURE_ATTEMPT_TIMEOUT: 110
+        run: |
+          scripts/ci/run-macos-fixture.sh target/debug/examples/browser-fixture "$RUNNER_TEMP/browser-captures"
+          test -f "$RUNNER_TEMP/browser-captures/result.txt"
+      - name: Browser profile persistence
+        if: inputs.fixtures
+        timeout-minutes: 5
+        run: python3 scripts/test-browser-storage.py --fixture target/debug/examples/browser-fixture
+      - name: Upload browser screenshots
+        if: ${{ inputs.fixtures && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: browser-macos-captures
+          path: ${{ runner.temp }}/browser-captures*
+          if-no-files-found: ignore
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: inputs.fixtures
+        with:
+          node-version: 24
+      - name: Install preview server
+        if: inputs.fixtures
+        run: npm install --prefix "$RUNNER_TEMP/preview-fixture" --no-save --no-audit --no-fund vite@8.2.0
+      - name: Preview regression
+        if: inputs.fixtures
+        timeout-minutes: 5
+        env:
+          SPACE_PREVIEW_AUTO_OPEN: 1
+        run: |
+          VITE_BINARY="$RUNNER_TEMP/preview-fixture/node_modules/vite/bin/vite.js" scripts/ci/run-macos-fixture.sh target/debug/examples/preview-fixture "$RUNNER_TEMP/preview-captures"
+          test -f "$RUNNER_TEMP/preview-captures/result.txt"
+      - name: Upload preview screenshots
+        if: ${{ inputs.fixtures && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview-macos-captures
+          path: ${{ runner.temp }}/preview-captures*
+          if-no-files-found: ignore
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-macos-native
+
+  macos-frame-source:
+    if: inputs.frame-source
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup show active-toolchain || rustup toolchain install
+      - name: Checkout pinned GPUI
+        shell: bash
+        run: |
+          rev=$(python3 -c "import tomllib; d=tomllib.load(open('Cargo.toml','rb'))['workspace']['dependencies']['gpui']; print(d.get('rev',''))")
+          if [ -n "$rev" ]; then
+            git init frame-source-tests
+            git -C frame-source-tests remote add origin https://github.com/pentomake/zui
+            git -C frame-source-tests fetch --depth=1 origin "$rev"
+            git -C frame-source-tests checkout --detach FETCH_HEAD
+          else
+            echo "gpui is vendored locally; running frame-source test against workspace copy"
+            ln -s "$(pwd)/packages/zui" frame-source-tests
+          fi
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+          workspaces: frame-source-tests
+      - name: Frame-source regression
+        working-directory: frame-source-tests
+        run: cargo test --locked -p gpui_macos --test frame_source_recovery
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-macos-frame-source

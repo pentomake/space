@@ -1,0 +1,172 @@
+name: Windows Tests
+
+on:
+  workflow_call:
+    inputs:
+      pass-key:
+        description: Cache key prefix under which each job records its pass (ci.yml); empty records nothing.
+        type: string
+        default: ''
+      skip:
+        description: JSON list of jobs that already passed on the same inputs (ci.yml skips them).
+        type: string
+        default: '[]'
+      native_gui:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      native_gui:
+        description: 'Run native GUI/pixel probes (requires a usable desktop and Direct3D)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  NEXTEST_PROFILE: ${{ github.event_name == 'schedule' && 'default' || 'ci' }}
+  SPACE_STRESS_ROUNDS: ${{ github.event_name == 'schedule' && '100' || '14' }}
+
+jobs:
+
+  tests:
+    if: ${{ !contains(fromJSON(inputs.skip || '[]'), 'tests') }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/windows-ci-setup
+        with:
+          save-rust-cache: 'true'
+      - name: Prepare build dirs
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release/build/examples,target/release/build/deps | Out-Null
+      - name: Build tests
+        run: >-
+          cargo nextest run --config-file scripts/ci/nextest.toml --no-run --release --locked
+          -p space-ui -p space-harness -p gpui_windows -p space -p space-update -p space-proto -p space-engine -p space-voice-media
+          --features space-harness/native-fixture
+          --lib --bins
+          --test codex_availability --test windows_native --test opencode --test cursor_shim --test pi_rpc
+          --test background_engine --test noop_browser
+          --test worktree_on_run --test codex_catalog --test codex_login_resolution
+
+      - name: Core and UI tests
+        env:
+          RUST_BACKTRACE: '1'
+        run: >-
+          cargo nextest run --config-file scripts/ci/nextest.toml --release --locked --no-fail-fast
+          -p space-ui -p space-harness -p gpui_windows -p space -p space-update -p space-proto -p space-engine -p space-voice-media
+          --features space-harness/native-fixture
+          --lib --bins
+          --test codex_availability --test windows_native --test opencode --test cursor_shim --test pi_rpc
+          --test background_engine --test noop_browser
+          --test worktree_on_run --test codex_catalog --test codex_login_resolution
+          -E "(package(space-ui) & kind(lib)) | package(space-harness) | package(space) | package(space-update) | (package(space-voice-media) & kind(lib)) | (package(space-proto) & test(device_paths)) | (package(space-engine) & (kind(lib) | binary_id(space-engine::codex_catalog) | binary_id(space-engine::codex_login_resolution) | (binary_id(space-engine::worktree_on_run) & test(worktree_location_)))) | (not package(space-ui) & not package(space-harness) & not package(space) & not package(space-update) & not package(space-proto) & not package(space-engine) & not package(space-voice-media) & test(layout))"
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-tests
+
+  app:
+    if: ${{ !contains(fromJSON(inputs.skip || '[]'), 'app') }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/windows-ci-setup
+      - name: Prepare build dirs
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release/build/examples,target/release/build/deps | Out-Null
+      - name: Build app
+        run: cargo build --release --locked -p space
+      - name: Verify packaging
+        run: ./scripts/package-windows.ps1 -ReleasesUrl "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
+      - name: Installer test
+        run: ./scripts/test-windows-installer.ps1
+      - name: GUI/CLI smoke
+        run: ./scripts/test-windows-startup.ps1
+      - name: CLI startup
+        run: |
+
+          $env:HOME = $null
+          $env:SPACE_DATA_DIR = $null
+          $env:SPACE_IPC_PORT = '0'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "space smoke Unicode'User 日本語"
+          $probe = [Diagnostics.ProcessStartInfo]::new()
+          $probe.FileName = (Resolve-Path -LiteralPath './target/release/space.exe').Path
+          $probe.Arguments = '--help'
+          $probe.UseShellExecute = $false
+          $probe.CreateNoWindow = $true
+          $probe.RedirectStandardOutput = $true
+          $probe.RedirectStandardError = $true
+          $process = [Diagnostics.Process]::Start($probe)
+          try {
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(10000)) {
+              $process.Kill()
+              throw 'CLI probe timed out'
+            }
+            if ($process.ExitCode -ne 0) { throw "CLI help failed: $($stderr.Result)" }
+            $output = $stdout.Result -split '\r?\n'
+          } finally { $process.Dispose() }
+          $output
+          if (-not (($output -join "`n") -match '(?m)^Usage:')) {
+            throw 'CLI help did not start without HOME'
+          }
+      - name: Build render fixture
+        if: ${{ inputs.native_gui }}
+        run: cargo build --release --locked -p space-ui --example windows-render-fixture --features windows-render-fixture
+      - name: Upload GUI binaries
+        if: ${{ inputs.native_gui }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-gui-binaries
+          path: |
+            target/release/space.exe
+            target/release/examples/windows-render-fixture.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-app
+
+  native-gui:
+    if: ${{ inputs.native_gui }}
+    needs: app
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-gui-binaries
+          path: target/release
+      - name: Lifecycle tests
+        run: ./scripts/test-windows-lifecycle.ps1
+      - name: Render tests
+        run: ./scripts/test-windows-rendering.ps1
+      - name: Upload GUI results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-native-probes
+          path: |
+            target/windows-render-*/capture.png
+            target/windows-render-*/measurements.json
+            target/windows-render-*/stdout.txt
+            target/windows-render-*/stderr.txt
+            target/windows-lifecycle-*/result.txt
+            target/windows-lifecycle-*/run-*.txt
+          if-no-files-found: warn

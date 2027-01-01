@@ -1,0 +1,100 @@
+name: Linux Tests
+
+on:
+  workflow_call:
+    inputs:
+      pass-key:
+        description: Cache key prefix under which each job records its pass (ci.yml); empty records nothing.
+        type: string
+        default: ''
+      core:
+        type: boolean
+        default: true
+      ui:
+        type: boolean
+        default: true
+      browser:
+        description: Also run the native browser fixture (ci.yml - nightly, manual runs and `ci:full`).
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  NEXTEST_PROFILE: ${{ github.event_name == 'schedule' && 'default' || 'ci' }}
+  SPACE_STRESS_ROUNDS: ${{ github.event_name == 'schedule' && '100' || '14' }}
+
+jobs:
+
+  core-tests:
+    if: inputs.core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: core
+          save-rust-cache: 'true'
+      - name: Core tests
+        run: scripts/ci/test-core.sh
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-core-tests
+
+  ui-tests:
+    if: inputs.ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: setup
+        uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: ui
+          save-rust-cache: 'true'
+
+          apt-cache: ui-browser
+          apt-recommends: ${{ inputs.browser && 'true' || 'false' }}
+          apt-packages: >-
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libx11-dev libxcb1-dev libx11-xcb-dev libfontconfig1-dev
+            libfreetype-dev libasound2-dev libvulkan-dev pkg-config cmake
+            libwebkit2gtk-4.1-dev libjson-glib-dev
+            ${{ inputs.browser && 'xvfb xauth xdotool openbox weston ffmpeg imagemagick fonts-noto-cjk' || '' }}
+      - name: UI tests
+        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p space-ui --lib
+
+      - name: Build browser fixture
+        if: ${{ inputs.browser && !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo build --locked -p space-ui --example browser-fixture --features browser-fixture
+      - name: Browser profile persistence
+        if: ${{ inputs.browser && !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 5
+        run: xvfb-run -a python3 scripts/test-browser-storage.py --fixture target/debug/examples/browser-fixture
+      - name: Browser regression
+        if: ${{ inputs.browser && !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          RUST_LOG: gpui_wgpu=info
+          BROWSER_FIXTURE_BINARY: target/debug/examples/browser-fixture
+        run: |
+          scripts/test-linux-browser.sh "$RUNNER_TEMP/linux-browser/default"
+          VK_DRIVER_FILES=/dev/null scripts/test-linux-browser.sh "$RUNNER_TEMP/linux-browser/opengl"
+      - name: Upload browser evidence
+        if: ${{ inputs.browser && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-browser
+          path: ${{ runner.temp }}/linux-browser
+          if-no-files-found: warn
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-ui-tests

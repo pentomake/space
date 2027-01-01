@@ -1,0 +1,68 @@
+[package]
+name = "proptest"
+version = "1.10.0"
+authors = ["Jason Lingle"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/proptest-rs/proptest"
+homepage = "https://proptest-rs.github.io/proptest/proptest/index.html"
+documentation = "https://docs.rs/proptest/latest/proptest/"
+keywords = ["property", "testing", "quickcheck", "fuzz", "hypothesis"]
+categories = ["development-tools::testing"]
+edition = "2021"
+rust-version = "1.84"
+exclude = ["/gen-*.sh", "/readme-*.md"]
+
+description = """
+Hypothesis-like property-based testing and shrinking.
+"""
+
+[features]
+
+default = ["std", "fork", "timeout", "bit-set"]
+
+default-code-coverage = ["std", "fork", "timeout", "bit-set"]
+
+attr-macro = ["proptest-macro"]
+
+unstable = []
+
+std = ["rand/std", "rand/os_rng", "regex-syntax", "num-traits/std"]
+
+no_std = ["num-traits/libm"]
+
+alloc = []
+
+hardware-rng = ["x86"]
+
+fork = ["std", "rusty-fork", "tempfile"]
+
+timeout = ["fork", "rusty-fork/timeout"]
+
+atomic64bit = []
+
+bit-set = ["dep:bit-set", "dep:bit-vec"]
+
+handle-panics = ["std"]
+
+[dependencies]
+bitflags = { workspace = true }
+unarray = { workspace = true }
+proptest-macro = { workspace = true, optional = true }
+num-traits = { workspace = true }
+regex-syntax = { workspace = true, optional = true }
+bit-set = { workspace = true, optional = true }
+bit-vec = { workspace = true, optional = true }
+rand = { workspace = true, features = ["alloc"] }
+rand_xorshift = { workspace = true }
+rand_chacha = { workspace = true }
+rusty-fork = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+x86 = { workspace = true, optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dev-dependencies]
+regex = { workspace = true }
+trybuild = { workspace = true }

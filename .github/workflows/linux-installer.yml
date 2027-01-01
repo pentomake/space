@@ -1,0 +1,31 @@
+name: Linux Installer
+
+on:
+  workflow_call:
+    inputs:
+      pass-key:
+        description: Cache key prefix under which each job records its pass (ci.yml); empty records nothing.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Validate desktop entry
+
+        run: command -v desktop-file-validate || bash scripts/ci/apt-install.sh desktop-file-utils
+
+      - name: Test launcher entry
+        run: scripts/test-linux-desktop-entry.sh
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-desktop-entry

@@ -1,0 +1,37 @@
+[[profile.default.overrides]]
+filter = 'package(space-ui) & test(bootstrap_reports_local_assembly_failure_before_returning_a_handle)'
+retries = 2
+
+[[profile.default.overrides]]
+filter = 'package(space-harness) & test(mcp_injection_reaches_isolated_server_processes)'
+retries = 2
+
+[test-groups.engine-recovery]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'binary_id(space-engine::restart_resume) | binary_id(space-engine::voice_runtime)'
+test-group = 'engine-recovery'
+retries = 2
+
+[test-groups.preview-discovery]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'binary_id(space-preview::discovery)'
+test-group = 'preview-discovery'
+
+[profile.ci]
+default-filter = '''
+not (
+  (binary_id(space-harness::codex) & test(=an_app_server_that_keeps_dying_reports_what_it_printed))
+  | binary_id(space-preview::leak)
+   | (binary_id(space-preview::discovery) & (test(=a_discovered_server_is_probed_once_not_every_cycle)
+       | test(=authentication_callbacks_receive_no_discovery_connections)))
+   | (binary_id(space-engine::restart_resume) & (
+       test(=a_crash_before_the_reply_reached_disk_still_auto_resumes)
+       | test(=a_crash_recovers_the_conversation_through_a_symlinked_folder)
+       | test(=fresh_crash_auto_resumes_and_notes_the_interruption)
+       | test(=kill_crash_recovers_resume_from_journal_and_stamps_aborted)))
+)
+'''

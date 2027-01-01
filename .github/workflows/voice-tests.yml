@@ -1,0 +1,75 @@
+name: Codex Voice
+
+on:
+  workflow_call:
+    inputs:
+      pass-key:
+        description: Cache key prefix under which each job records its pass (ci.yml); empty records nothing.
+        type: string
+        default: ''
+      skip:
+        description: JSON list of jobs that already passed on the same inputs (ci.yml skips them).
+        type: string
+        default: '[]'
+
+permissions:
+  contents: read
+
+jobs:
+
+  offline-linux:
+    if: ${{ !contains(fromJSON(inputs.skip), 'offline-linux') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Runtime projection
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_packaging.py' -v
+      - uses: ./.github/actions/linux-ci
+        with:
+          rust-cache: voice
+          save-rust-cache: 'true'
+          apt-cache: voice
+          apt-packages: >-
+            libasound2-dev clang libclang-dev pkg-config meson ninja-build
+      - name: Audio and AEC3
+        run: cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast -p space-audio --features aec --lib
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-offline-linux
+
+  windows-runtime:
+    if: ${{ !contains(fromJSON(inputs.skip), 'windows-runtime') }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Runtime projection fixtures
+        run: python -m unittest discover -s scripts/tests -p 'test_voice_packaging.py' -v
+      - name: Rust
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c
+        with:
+
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Initialize runtime
+        run: |
+          $env:SPACE_VOICE_MEDIA_DIR = Join-Path $env:RUNNER_TEMP 'space-media/codex-resources/voice'
+          python scripts/package-voice-runtime.py --download --destination $env:SPACE_VOICE_MEDIA_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'Voice runtime packaging failed' }
+          cargo test --locked -p space-voice-media --lib packaged_native_runtime_initializes_without_audio_devices -- --ignored
+      - name: Record pass
+        if: inputs.pass-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust-toolchain.toml
+          key: ${{ inputs.pass-key }}-windows-runtime

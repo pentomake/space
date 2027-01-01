@@ -1,0 +1,44 @@
+pub mod agent;
+pub mod agent_messages;
+pub mod annotation;
+pub mod attachment_mentions;
+pub mod change_request_assessment;
+pub mod chat_mentions;
+pub mod device_paths;
+pub mod entities;
+pub mod file_mentions;
+pub mod invocation;
+pub mod motion;
+pub mod plan_usage;
+pub mod preview;
+pub mod program_status;
+pub mod projectless;
+pub mod providers;
+pub mod run_errors;
+pub mod sidebar_pins;
+pub mod usage;
+pub mod view;
+pub mod voice;
+pub mod workspace;
+
+pub use agent::*;
+pub use entities::*;
+pub use preview::*;
+pub use program_status::*;
+pub use sidebar_pins::*;
+pub use usage::*;
+pub use workspace::*;
+
+pub fn version_triple(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim().splitn(3, '.');
+    let major: u64 = parts.next()?.parse().ok()?;
+    let minor: u64 = parts.next()?.parse().ok()?;
+    let patch = parts.next()?;
+    let patch: u64 = patch
+        .split(['-', '+'])
+        .next()
+        .unwrap_or(patch)
+        .parse()
+        .ok()?;
+    Some((major, minor, patch))
+}

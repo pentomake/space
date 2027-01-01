@@ -1,0 +1,424 @@
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, actions};
+
+use crate::appearance::{self, AppearanceMode};
+use crate::composer;
+use crate::shell;
+
+actions!(
+    space,
+    [
+        About,
+        CheckForUpdates,
+        Quit,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Minimize,
+        Zoom,
+        CloseWindow,
+        AppearanceSystem,
+        AppearanceLight,
+        AppearanceDark,
+    ]
+);
+
+pub fn init(cx: &mut App) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    native_quit::init(cx);
+    cx.on_action(quit);
+    #[cfg(target_os = "macos")]
+    cx.on_action(|_: &About, _| about_panel::show());
+
+    cx.on_action(|_: &CheckForUpdates, cx| crate::app_update::check_for_updates(cx));
+
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+
+    cx.on_action(|_: &Minimize, cx| with_active_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &Zoom, cx| with_active_window(cx, |window| window.zoom_window()));
+    cx.on_action(close_window);
+
+    cx.on_action(|_: &AppearanceSystem, cx| appearance::set_mode(AppearanceMode::System, cx));
+    cx.on_action(|_: &AppearanceLight, cx| appearance::set_mode(AppearanceMode::Light, cx));
+    cx.on_action(|_: &AppearanceDark, cx| appearance::set_mode(AppearanceMode::Dark, cx));
+}
+
+fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window)) {
+    if let Some(window) = cx.active_window() {
+        window.update(cx, |_, window, _| f(window)).ok();
+    }
+}
+
+fn quit(_: &Quit, cx: &mut App) {
+    request_quit(cx);
+}
+
+pub(crate) fn request_quit(cx: &mut App) {
+    cx.defer(prepare_quit);
+}
+
+fn prepare_quit(cx: &mut App) {
+    let mut ready = true;
+    for window in cx.windows() {
+        if let Some(window) = window.downcast::<shell::Shell>() {
+            ready &= window
+                .update(cx, |shell, _, cx| shell.prepare_quit(cx))
+                .unwrap_or(false);
+        }
+    }
+    if ready {
+        quit_after_save(cx);
+    }
+}
+
+pub(crate) fn quit_after_save(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    native_quit::allow();
+    cx.quit();
+}
+
+fn close_window(_: &CloseWindow, cx: &mut App) {
+    cx.defer(close_active_window);
+}
+
+fn close_active_window(cx: &mut App) {
+    if let Some(window) = cx.active_window() {
+        if let Some(window) = window.downcast::<shell::Shell>() {
+            window
+                .update(cx, |shell, window, cx| {
+                    if shell.close_active_surface(window, cx) {
+                        return;
+                    }
+                    if shell.prepare_window_close(cx) {
+                        window.remove_window();
+                    }
+                })
+                .ok();
+        } else {
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+    }
+}
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(app_key_bindings(cfg!(target_os = "macos")));
+}
+
+fn app_key_bindings(macos: bool) -> Vec<KeyBinding> {
+    let mut bindings = vec![KeyBinding::new(
+        if macos { "cmd-," } else { "ctrl-," },
+        shell::OpenSettings,
+        None,
+    )];
+    if macos {
+        bindings.extend([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
+        ]);
+    }
+    bindings
+}
+
+pub fn app_menus() -> Vec<Menu> {
+    let macos = cfg!(target_os = "macos");
+
+    let mut app_items = vec![
+        MenuItem::action("About Space", About).disabled(!macos),
+        MenuItem::action("Check for Updates…", CheckForUpdates),
+        MenuItem::separator(),
+        MenuItem::action("Settings", shell::OpenSettings),
+        MenuItem::separator(),
+    ];
+    if macos {
+        app_items.extend([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Hide Space", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+        ]);
+    }
+    app_items.push(MenuItem::action("Quit Space", Quit));
+
+    let mut menus = vec![
+        Menu::new("Space").items(app_items),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", composer::Undo),
+            MenuItem::action("Redo", composer::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", composer::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", composer::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", composer::Paste, OsAction::Paste),
+            MenuItem::separator(),
+            MenuItem::os_action("Select All", composer::SelectAll, OsAction::SelectAll),
+        ]),
+    ];
+
+    menus.push(Menu::new("View").items([
+        MenuItem::action("Appearance: System", AppearanceSystem),
+        MenuItem::action("Appearance: Light", AppearanceLight),
+        MenuItem::action("Appearance: Dark", AppearanceDark),
+    ]));
+    if macos {
+        menus.push(Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", CloseWindow),
+        ]));
+    }
+    menus
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Action as _, Keystroke};
+
+    fn action_names(menu: &Menu) -> Vec<&'static str> {
+        menu.items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => Some(action.name()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn app_menu_ends_with_quit() {
+        let menus = app_menus();
+        assert_eq!(menus[0].name.as_ref(), "Space");
+        let Some(MenuItem::Action { name, action, .. }) = menus[0].items.last() else {
+            panic!("last app-menu item must be an action");
+        };
+        assert_eq!(name.as_ref(), "Quit Space");
+        assert_eq!(action.name(), Quit.name());
+    }
+
+    #[test]
+    fn app_menu_offers_settings() {
+        let menus = app_menus();
+        assert!(
+            menus[0].items.iter().any(|item| matches!(
+                item,
+                MenuItem::Action { name, action, .. }
+                    if name.as_ref() == "Settings" && action.name() == shell::OpenSettings.name()
+            )),
+            "the application menu should expose Settings"
+        );
+    }
+
+    #[test]
+    fn about_enabled_only_on_macos() {
+        let menus = app_menus();
+        let Some(first @ MenuItem::Action { action, .. }) = menus[0].items.first() else {
+            panic!("first app-menu item must be an action");
+        };
+        assert_eq!(action.name(), About.name());
+        assert_eq!(first.is_disabled(), !cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn check_for_updates_follows_about() {
+        let menus = app_menus();
+        let Some(MenuItem::Action {
+            name,
+            action,
+            disabled,
+            ..
+        }) = menus[0].items.get(1)
+        else {
+            panic!("second app-menu item must be an action");
+        };
+        assert_eq!(name.as_ref(), "Check for Updates…");
+        assert_eq!(action.name(), CheckForUpdates.name());
+        assert!(!disabled);
+    }
+
+    #[test]
+    fn edit_menu_uses_composer_clipboard_os_actions() {
+        let menus = app_menus();
+        let edit = menus
+            .iter()
+            .find(|m| m.name.as_ref() == "Edit")
+            .expect("Edit menu present");
+
+        let expect = [
+            (composer::Cut.name(), OsAction::Cut),
+            (composer::Copy.name(), OsAction::Copy),
+            (composer::Paste.name(), OsAction::Paste),
+            (composer::SelectAll.name(), OsAction::SelectAll),
+        ];
+        let got: Vec<(&str, OsAction)> = edit
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action {
+                    action,
+                    os_action: Some(os_action),
+                    ..
+                } => Some((action.name(), *os_action)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got.len(), expect.len());
+        for ((got_name, got_os), (want_name, want_os)) in got.iter().zip(expect.iter()) {
+            assert_eq!(got_name, want_name);
+            assert!(got_os == want_os, "OsAction mismatch for {want_name}");
+        }
+    }
+
+    #[test]
+    fn view_menu_offers_all_three_appearance_modes() {
+        let menus = app_menus();
+        let view = menus
+            .iter()
+            .find(|m| m.name.as_ref() == "View")
+            .expect("View menu present");
+        assert_eq!(
+            action_names(view),
+            vec![
+                AppearanceSystem.name(),
+                AppearanceLight.name(),
+                AppearanceDark.name()
+            ]
+        );
+    }
+
+    #[test]
+    fn app_bindings_use_platform_settings_convention() {
+        let find = |bindings: &[KeyBinding], name: &str| {
+            bindings
+                .iter()
+                .find(|binding| binding.action().name() == name)
+                .map(|binding| {
+                    binding
+                        .keystrokes()
+                        .iter()
+                        .map(|ks| ks.inner().clone())
+                        .collect::<Vec<_>>()
+                })
+        };
+        let combo = |source: &str| vec![Keystroke::parse(source).unwrap()];
+        let macos = app_key_bindings(true);
+        assert_eq!(
+            find(&macos, shell::OpenSettings.name()),
+            Some(combo("cmd-,"))
+        );
+        assert_eq!(find(&macos, Quit.name()), Some(combo("cmd-q")));
+        assert_eq!(find(&macos, CloseWindow.name()), Some(combo("cmd-w")));
+        assert_eq!(find(&macos, Minimize.name()), Some(combo("cmd-m")));
+
+        let other = app_key_bindings(false);
+        assert_eq!(
+            find(&other, shell::OpenSettings.name()),
+            Some(combo("ctrl-,"))
+        );
+        assert_eq!(find(&other, Quit.name()), None);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod about_panel {
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{
+        NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion,
+        NSAboutPanelOptionVersion, NSApplication,
+    };
+    use objc2_foundation::{NSDictionary, NSString};
+
+    pub(super) fn show() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let name = NSString::from_str("Space");
+        let version = NSString::from_str(env!("CARGO_PKG_VERSION"));
+
+        let build = NSString::from_str("");
+        let values: [&AnyObject; 3] = [&name, &version, &build];
+        unsafe {
+            let options = NSDictionary::from_slices(
+                &[
+                    NSAboutPanelOptionApplicationName,
+                    NSAboutPanelOptionApplicationVersion,
+                    NSAboutPanelOptionVersion,
+                ],
+                &values,
+            );
+            NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanelWithOptions(&options);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod native_quit {
+    use super::*;
+    use objc::runtime::{Class, Object, Sel, class_addMethod};
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static ALLOWED: Cell<bool> = const { Cell::new(false) };
+        static REQUEST: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    extern "C" fn should_terminate(_: &Object, _: Sel, _: *mut Object) -> usize {
+        if ALLOWED.get() {
+            return 1;
+        }
+        REQUEST.with_borrow(|request| {
+            if let Some(request) = request {
+                request();
+            }
+        });
+        0
+    }
+
+    pub(super) fn allow() {
+        ALLOWED.set(true);
+    }
+
+    pub(super) fn init(cx: &mut App) {
+        let executor = cx.foreground_executor().clone();
+        let app = cx.to_async();
+        REQUEST.with_borrow_mut(|request| {
+            *request = Some(Box::new(move || {
+                let mut app = app.clone();
+                executor
+                    .spawn(async move {
+                        let _ = app.update(request_quit);
+                    })
+                    .detach();
+            }));
+        });
+
+        unsafe {
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let delegate: *mut Object = msg_send![app, delegate];
+            assert!(!delegate.is_null(), "GPUI application delegate must exist");
+            let class = (*delegate).class() as *const Class as *mut Class;
+            let added = class_addMethod(
+                class,
+                sel!(applicationShouldTerminate:),
+                std::mem::transmute::<
+                    extern "C" fn(&Object, Sel, *mut Object) -> usize,
+                    unsafe extern "C" fn(),
+                >(should_terminate),
+                c"Q@:@".as_ptr(),
+            );
+            assert!(
+                added == objc::runtime::YES,
+                "GPUI termination delegate contract changed"
+            );
+        }
+    }
+}
