@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::EngineError;
 
-pub const TRAILER: &str = "Co-authored-by: space[bot] <space@pentomake.com>";
+pub const TRAILER: &str = "Co-authored-by: p2mspace[bot] <376873639+p2mspace[bot]@users.noreply.github.com>";
 
 const HOOKS: &[&str] = &[
     "applypatch-msg",
@@ -278,7 +278,7 @@ mod tests {
             .status
             .success()
         );
-        assert!(!message(repo.path()).contains("space[bot]"));
+        assert!(!message(repo.path()).contains("p2mspace[bot]"));
     }
 
     #[test]

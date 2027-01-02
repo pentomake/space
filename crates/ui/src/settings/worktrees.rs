@@ -119,7 +119,7 @@ impl WorktreeSettingsCard {
         let enabled = status.is_some_and(|s| s.enabled);
         let interactive = status.is_some() && !self.credit_saving;
         let meta = match &self.credit {
-            Loadable::Ready(_) => "Agents' commits add space[bot] as a co-author".to_string(),
+            Loadable::Ready(_) => "Agents' commits add p2mspace[bot] as a co-author".to_string(),
             Loadable::Error(error) => error.clone(),
             _ => "Loading…".to_string(),
         };
